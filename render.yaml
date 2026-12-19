@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: rug-roulette-magicblock
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node src/server.mjs
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
