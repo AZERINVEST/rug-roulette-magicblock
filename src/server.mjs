@@ -306,6 +306,13 @@ export function createAppServer() {
         if (!session) {
           return sendJson(res, 404, { ok: false, error: "Session not found" });
         }
+        const providedToken = req.headers["x-session-token"] || url.searchParams.get("token");
+        if (!session.settled && !timingSafeEqualStr(providedToken, session.sessionToken)) {
+          return sendJson(res, 403, {
+            ok: false,
+            error: "Session is still in progress. Public verification unlocks after settlement (or provide x-session-token).",
+          });
+        }
         let prev = "0".repeat(64);
         const checks = session.history.map((h) => {
           const preExpected = computePreRoundCommitment(h.reveal.hiddenForensics, h.reveal.nonce);

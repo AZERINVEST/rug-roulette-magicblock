@@ -93,7 +93,7 @@ export async function getMagicBlockTelemetry() {
       },
       honestDisclosure: {
         liveOnChainTelemetry:
-          "Live MagicBlock Router discovery (`getClosestValidator`) + live Ephemeral Rollup validator slot probe (`devnet-eu.magicblock.app` / routed validator) + Solana Devnet Base Layer slot probe execute directly via `@magicblock-labs/ephemeral-rollups-sdk`.",
+          `Live MagicBlock Router discovery (\`getClosestValidator\`) + live Ephemeral Rollup validator slot probe (${erValidatorUrl}) + Solana Devnet Base Layer slot probe execute directly via \`@magicblock-labs/ephemeral-rollups-sdk@0.20.1\`.`,
         arenaStateExecution:
           "1-Click #DEMO runs in `SIMULATED_ER_MIRROR` mode (in-memory Node.js state mirror with verifiable commit-reveal anti-cheat, server-enforced clock, and deterministic SHA-256 commitment chaining) so judges can test with zero wallet friction. On-chain Anchor program (`programs/rug_roulette/src/lib.rs`) defines the `#[ephemeral]` / `#[delegate]` / authority co-signed settlement / `commit_and_undelegate_accounts` lifecycle.",
       },

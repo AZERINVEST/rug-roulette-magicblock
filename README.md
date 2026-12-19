@@ -2,7 +2,7 @@
 
 > **Solana Blitz v11 by MagicBlock** — Theme: **Play the Market (Entertainment Finance)**
 
-**Rug Roulette** turns live Solana long-tail DEX telemetry into a fast-paced, 5-round survival blitz powered by **MagicBlock Ephemeral Rollups**. Players have 15 seconds per live Solana pool to read real AMM liquidity depth, `$2.5k` constant-product price impact, 24h buy/sell skew, and pool age — then fire a sub-50ms gasless call (`LONG GEM`, `CALL RUG TRAP`, or `SMART PASS`) chained into a deterministic SHA-256 session commitment.
+**Rug Roulette** turns live Solana long-tail DEX telemetry into a fast-paced, 5-round survival blitz paired with **MagicBlock Ephemeral Rollups** live Devnet Router telemetry and a reference Anchor `#[ephemeral]` program. Players have 15 seconds per live Solana pool to read real AMM liquidity depth and `$2.5k` constant-product price impact while order-flow skew, pool age, and FDV/liquidity stay sealed behind a pre-round SHA-256 commitment — then fire a server-timed call (`LONG GEM`, `CALL RUG TRAP`, or `SMART PASS`) chained into a verifiable commitment receipt.
 
 ## Live Demo & Proof
 - **Live Arena (`#DEMO`):** https://rug-roulette-magicblock.onrender.com/
