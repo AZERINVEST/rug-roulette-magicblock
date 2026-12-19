@@ -5,6 +5,10 @@ use ephemeral_rollups_sdk::ephem::commit_and_undelegate_accounts;
 
 declare_id!("RugR1tteER111111111111111111111111111111111");
 
+/// Canonical protocol-owned Arena Oracle signer (prevents players from passing a
+/// self-generated keypair as `authority` during `initialize_session`).
+pub const ARENA_ORACLE_AUTHORITY: Pubkey = pubkey!("11111111111111111111111111111111");
+
 pub const SESSION_SEED: &[u8] = b"arena_session";
 
 #[ephemeral]
@@ -105,6 +109,7 @@ pub struct InitializeSession<'info> {
     pub session: Account<'info, ArenaSession>,
     #[account(mut)]
     pub player: Signer<'info>,
+    #[account(address = ARENA_ORACLE_AUTHORITY)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
 }

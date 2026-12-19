@@ -34,10 +34,8 @@ const leaderboard = [];
 const ipBuckets = new Map();
 
 function getClientIp(req) {
-  // Prefer Cloudflare / Render trusted edge header; fall back to rightmost XFF hop
-  // (appended by the edge proxy, not client-spoofable leftmost hop) or socket address.
-  const cfIp = req.headers["cf-connecting-ip"];
-  if (typeof cfIp === "string" && cfIp.trim()) return cfIp.trim();
+  // Use rightmost XFF hop (appended by Render edge proxy, not client-spoofable leftmost hop)
+  // or direct socket address. Never trust client-spoofable headers blindly.
   const xff = req.headers["x-forwarded-for"];
   if (typeof xff === "string" && xff.trim()) {
     const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
@@ -284,7 +282,7 @@ export function createAppServer() {
         if (!session) {
           return sendJson(res, 404, { ok: false, error: "Session not found. Start a new Blitz match." });
         }
-        const providedToken = req.headers["x-session-token"] || body.sessionToken;
+        const providedToken = req.headers["x-session-token"];
         if (!timingSafeEqualStr(providedToken, session.sessionToken)) {
           return sendJson(res, 401, { ok: false, error: "Invalid or missing session token." });
         }
