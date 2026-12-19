@@ -1,6 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   DELEGATION_PROGRAM_ID,
@@ -21,9 +22,43 @@ const PUBLIC_DIR = path.join(__dirname, "..", "public");
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_SESSIONS = 300;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 120;
 
 const sessions = new Map();
 const leaderboard = [];
+const ipBuckets = new Map();
+
+function getClientIp(req) {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress || "unknown";
+}
+
+function checkRateLimit(req) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const bucket = ipBuckets.get(ip);
+  if (!bucket || now - bucket.windowStart > RATE_LIMIT_WINDOW_MS) {
+    ipBuckets.set(ip, { windowStart: now, count: 1 });
+    if (ipBuckets.size > 1000) {
+      const oldest = ipBuckets.keys().next().value;
+      if (oldest) ipBuckets.delete(oldest);
+    }
+    return true;
+  }
+  bucket.count += 1;
+  return bucket.count <= RATE_LIMIT_MAX;
+}
+
+function timingSafeEqualStr(a, b) {
+  const ba = Buffer.from(String(a || ""), "utf8");
+  const bb = Buffer.from(String(b || ""), "utf8");
+  if (ba.length !== bb.length || ba.length === 0) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
 
 function recordLeaderboard(session) {
   const entry = {
@@ -99,8 +134,8 @@ function serializeSession(session) {
     sessionId: session.sessionId,
     playerHandle: session.playerHandle,
     dataSource: session.dataSource,
+    executionMode: session.executionMode,
     createdAt: session.createdAt,
-    delegatedToEr: session.delegatedToEr,
     settled: session.settled,
     settledAt: session.settledAt || null,
     bankrollUsdc: session.bankrollUsdc,
@@ -127,16 +162,20 @@ export function createAppServer() {
         return sendJson(res, 200, {
           ok: true,
           service: "rug-roulette-magicblock",
-          version: "1.0.0",
+          version: "1.1.0",
           hackathon: "Solana Blitz v11 by MagicBlock (Play the Market)",
+          executionMode: "SIMULATED_ER_MIRROR",
           activeSessions: sessions.size,
           timestamp: new Date().toISOString(),
         });
       }
 
+      if (pathname.startsWith("/api/") && !checkRateLimit(req)) {
+        return sendJson(res, 429, { ok: false, error: "Rate limit exceeded. Slow down." });
+      }
+
       if (req.method === "GET" && pathname === "/api/telemetry") {
-        const force = url.searchParams.get("force") === "1";
-        const telemetry = await getMagicBlockTelemetry({ force });
+        const telemetry = await getMagicBlockTelemetry();
         return sendJson(res, 200, telemetry);
       }
 
@@ -149,20 +188,27 @@ export function createAppServer() {
 
       if (req.method === "GET" && pathname === "/api/proof") {
         const [telemetry, market] = await Promise.all([
-          getMagicBlockTelemetry({ force: false }),
+          getMagicBlockTelemetry(),
           fetchLiveSolanaPools({ force: false }),
         ]);
         return sendJson(res, 200, {
           project: "Rug Roulette — Real-Time Solana Market Survival Arena",
-          version: "1.0.0",
+          version: "1.1.0",
           hackathon: "Solana Blitz v11 by MagicBlock — Theme: Play the Market (Entertainment Finance)",
+          executionMode: "SIMULATED_ER_MIRROR",
           magicBlockSdk: {
-            package: "@magicblock-labs/ephemeral-rollups-sdk",
+            package: "@magicblock-labs/ephemeral-rollups-sdk@0.20.1",
             delegationProgramId: DELEGATION_PROGRAM_ID.toBase58(),
             magicProgramId: MAGIC_PROGRAM_ID.toBase58(),
             magicContextId: MAGIC_CONTEXT_ID.toBase58(),
             anchorProgramSource: "programs/rug_roulette/src/lib.rs",
           },
+          securityProperties: [
+            "Verifiable SHA-256 commit-reveal hides order-flow skew, pool age, and FDV/liquidity until after commitment",
+            "Server-authoritative round clock enforces 15s deadline and 5s speed bonus (client decisionMs ignored)",
+            "Per-session bearer token authentication (timing-safe comparison) + per-IP rate limiting",
+            "Anchor program uses `init` (non-overwritable), authority co-signed round settlement, and `has_one = player` commit guard",
+          ],
           liveNetworkTelemetry: telemetry,
           liveMarketFeed: {
             source: market.source,
@@ -199,14 +245,26 @@ export function createAppServer() {
         });
 
         if (sessions.size >= MAX_SESSIONS) {
-          const oldest = sessions.keys().next().value;
-          if (oldest) sessions.delete(oldest);
+          // Prefer evicting settled sessions first
+          let evicted = false;
+          for (const [k, s] of sessions) {
+            if (s.settled) {
+              sessions.delete(k);
+              evicted = true;
+              break;
+            }
+          }
+          if (!evicted) {
+            const oldest = sessions.keys().next().value;
+            if (oldest) sessions.delete(oldest);
+          }
         }
         sessions.set(session.sessionId, session);
 
         return sendJson(res, 201, {
           ok: true,
-          delegationLatencyMs: Number((performance.now() - t0).toFixed(1)),
+          mirrorInitMs: Number((performance.now() - t0).toFixed(1)),
+          sessionToken: session.sessionToken,
           session: serializeSession(session),
         });
       }
@@ -217,19 +275,22 @@ export function createAppServer() {
         if (!session) {
           return sendJson(res, 404, { ok: false, error: "Session not found. Start a new Blitz match." });
         }
+        const providedToken = req.headers["x-session-token"] || body.sessionToken;
+        if (!timingSafeEqualStr(providedToken, session.sessionToken)) {
+          return sendJson(res, 401, { ok: false, error: "Invalid or missing session token." });
+        }
         const t0 = performance.now();
         const roundResult = resolveRoundAction(session, {
           action: body.action,
           stakePct: body.stakePct,
-          decisionMs: body.decisionMs,
         });
-        const erTickMs = Number((performance.now() - t0).toFixed(2));
+        const mirrorTickMs = Number((performance.now() - t0).toFixed(2));
         if (session.settled) {
           recordLeaderboard(session);
         }
         return sendJson(res, 200, {
           ok: true,
-          erTickMs,
+          mirrorTickMs,
           roundResult,
           session: serializeSession(session),
         });
@@ -241,10 +302,13 @@ export function createAppServer() {
         if (!session) {
           return sendJson(res, 404, { ok: false, error: "Session not found" });
         }
+        const providedToken = req.headers["x-session-token"] || url.searchParams.get("token");
+        if (!timingSafeEqualStr(providedToken, session.sessionToken)) {
+          return sendJson(res, 401, { ok: false, error: "Invalid or missing session token." });
+        }
         return sendJson(res, 200, { ok: true, session: serializeSession(session) });
       }
 
-      // Serve SPA for / and /proof
       if (req.method === "GET" && (pathname === "/" || pathname === "/proof" || pathname === "/index.html")) {
         const html = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
         res.writeHead(200, {
@@ -257,7 +321,14 @@ export function createAppServer() {
       return sendJson(res, 404, { ok: false, error: "Not found" });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Internal server error";
-      const code = msg.includes("Payload") ? 413 : msg.includes("Invalid") ? 400 : 500;
+      const code =
+        err?.code === "SESSION_SETTLED"
+          ? 409
+          : err?.code === "INVALID_ACTION" || msg.includes("Invalid")
+            ? 400
+            : msg.includes("Payload")
+              ? 413
+              : 500;
       return sendJson(res, code, { ok: false, error: msg });
     }
   });
@@ -268,6 +339,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   server.listen(PORT, "0.0.0.0", () => {
-    console.log(`Rug Roulette (MagicBlock ER Arena) listening on http://0.0.0.0:${PORT}`);
+    console.log(`Rug Roulette v1.1.0 (MagicBlock ER Mirror + Live ER Telemetry) listening on http://0.0.0.0:${PORT}`);
   });
 }

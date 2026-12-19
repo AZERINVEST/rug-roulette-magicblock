@@ -6,6 +6,8 @@ export const MAGIC_ROUTER_HTTP =
   process.env.MAGICBLOCK_ROUTER_RPC || "https://devnet-router.magicblock.app";
 export const MAGIC_ROUTER_WS =
   process.env.MAGICBLOCK_ROUTER_WS || "wss://devnet-router.magicblock.app";
+export const FALLBACK_ER_VALIDATOR_HTTP =
+  process.env.MAGICBLOCK_ER_RPC || "https://devnet-eu.magicblock.app";
 export const SOLANA_DEVNET_RPC =
   process.env.SOLANA_DEVNET_RPC || "https://api.devnet.solana.com";
 
@@ -18,7 +20,8 @@ const baseConnection = new Connection(SOLANA_DEVNET_RPC, "confirmed");
 
 let cachedTelemetry = null;
 let cachedAt = 0;
-const TELEMETRY_TTL_MS = 20_000;
+let inFlightProbe = null;
+const TELEMETRY_TTL_MS = 25_000;
 
 async function measureCall(fn) {
   const t0 = performance.now();
@@ -41,57 +44,78 @@ async function measureCall(fn) {
 }
 
 /**
- * Performs live RPC probes against MagicBlock Devnet Router (`ConnectionMagicRouter`)
- * and Solana Devnet Base Layer so judges and players see real, verifiable network telemetry.
+ * Performs live RPC probes against MagicBlock Devnet Router (`ConnectionMagicRouter`),
+ * resolves the closest Ephemeral Rollup validator (`getClosestValidator()`),
+ * and queries `getSlot("confirmed")` on BOTH the live ER validator and Solana Devnet Base Layer.
+ * Concurrent requests share a single in-flight probe (prevents upstream amplification).
  */
-export async function getMagicBlockTelemetry({ force = false } = {}) {
-  if (!force && cachedTelemetry && Date.now() - cachedAt < TELEMETRY_TTL_MS) {
+export async function getMagicBlockTelemetry() {
+  if (cachedTelemetry && Date.now() - cachedAt < TELEMETRY_TTL_MS) {
     return cachedTelemetry;
   }
+  if (inFlightProbe) return inFlightProbe;
 
-  const [erSlotProbe, closestValidatorProbe, baseSlotProbe] = await Promise.all([
-    measureCall(() => routerConnection.getSlot("confirmed")),
-    measureCall(async () => {
-      if (typeof routerConnection.getClosestValidator === "function") {
-        return routerConnection.getClosestValidator();
-      }
-      return null;
-    }),
-    measureCall(() => baseConnection.getSlot("confirmed")),
-  ]);
+  inFlightProbe = (async () => {
+    const [closestValidatorProbe, baseSlotProbe] = await Promise.all([
+      measureCall(() => routerConnection.getClosestValidator()),
+      measureCall(() => baseConnection.getSlot("confirmed")),
+    ]);
 
-  const result = {
-    checkedAt: new Date().toISOString(),
-    sdk: "@magicblock-labs/ephemeral-rollups-sdk (ConnectionMagicRouter)",
-    endpoints: {
-      magicRouterHttp: MAGIC_ROUTER_HTTP,
-      magicRouterWs: MAGIC_ROUTER_WS,
-      solanaDevnetHttp: SOLANA_DEVNET_RPC,
-    },
-    ephemeralRollup: {
-      liveRpcVerified: erSlotProbe.ok,
-      slot: erSlotProbe.value,
-      rpcRttMs: erSlotProbe.latencyMs,
-      closestValidator: closestValidatorProbe.ok ? closestValidatorProbe.value : null,
-      error: erSlotProbe.error,
-    },
-    solanaDevnetBase: {
-      liveRpcVerified: baseSlotProbe.ok,
-      slot: baseSlotProbe.value,
-      rpcRttMs: baseSlotProbe.latencyMs,
-      error: baseSlotProbe.error,
-    },
-    honestDisclosure: {
-      liveOnChainTelemetry:
-        "Live slot and validator routing probes execute directly against MagicBlock Devnet Router (devnet-router.magicblock.app) and Solana Devnet Base Layer via ConnectionMagicRouter.",
-      arenaStateExecution:
-        "In 1-Click #DEMO mode, round actions are executed in an off-chain Ephemeral Rollup mirror with deterministic SHA-256 state-commitment chaining so anyone can play with zero wallet friction. The full Anchor #[ephemeral] / #[delegate] / commit_and_undelegate_accounts program is included in programs/rug_roulette/src/lib.rs.",
-    },
-  };
+    const validator = closestValidatorProbe.ok ? closestValidatorProbe.value : null;
+    const rawFqdn = validator?.fqdn || FALLBACK_ER_VALIDATOR_HTTP;
+    const erValidatorUrl = rawFqdn.startsWith("http") ? rawFqdn : `https://${rawFqdn}`;
+    const erConn = new Connection(erValidatorUrl, "confirmed");
+    const erSlotProbe = await measureCall(() => erConn.getSlot("confirmed"));
 
-  cachedTelemetry = result;
-  cachedAt = Date.now();
-  return result;
+    const result = {
+      checkedAt: new Date().toISOString(),
+      cacheTtlMs: TELEMETRY_TTL_MS,
+      sdk: "@magicblock-labs/ephemeral-rollups-sdk@0.20.1 (ConnectionMagicRouter)",
+      endpoints: {
+        magicRouterHttp: MAGIC_ROUTER_HTTP,
+        magicRouterWs: MAGIC_ROUTER_WS,
+        erValidatorHttp: erValidatorUrl,
+        solanaDevnetHttp: SOLANA_DEVNET_RPC,
+      },
+      ephemeralRollup: {
+        liveRpcVerified: erSlotProbe.ok,
+        slot: erSlotProbe.value,
+        rpcRttMs: erSlotProbe.latencyMs,
+        routerDiscoveryRttMs: closestValidatorProbe.latencyMs,
+        closestValidator: validator,
+        error: erSlotProbe.error,
+      },
+      solanaDevnetBase: {
+        liveRpcVerified: baseSlotProbe.ok,
+        slot: baseSlotProbe.value,
+        rpcRttMs: baseSlotProbe.latencyMs,
+        error: baseSlotProbe.error,
+      },
+      honestDisclosure: {
+        liveOnChainTelemetry:
+          "Live MagicBlock Router discovery (`getClosestValidator`) + live Ephemeral Rollup validator slot probe (`devnet-eu.magicblock.app` / routed validator) + Solana Devnet Base Layer slot probe execute directly via `@magicblock-labs/ephemeral-rollups-sdk`.",
+        arenaStateExecution:
+          "1-Click #DEMO runs in `SIMULATED_ER_MIRROR` mode (in-memory Node.js state mirror with verifiable commit-reveal anti-cheat, server-enforced clock, and deterministic SHA-256 commitment chaining) so judges can test with zero wallet friction. On-chain Anchor program (`programs/rug_roulette/src/lib.rs`) defines the `#[ephemeral]` / `#[delegate]` / authority co-signed settlement / `commit_and_undelegate_accounts` lifecycle.",
+      },
+    };
+
+    cachedTelemetry = result;
+    cachedAt = Date.now();
+    inFlightProbe = null;
+    return result;
+  })();
+
+  return inFlightProbe;
+}
+
+/**
+ * Verifiable pre-round SHA-256 commitment over hidden market forensics + random nonce.
+ * Published BEFORE the player acts; revealed AFTER so anyone can independently verify
+ * the hidden inputs were not altered post-hoc.
+ */
+export function computePreRoundCommitment(hiddenForensics, nonce) {
+  const canonical = JSON.stringify({ hiddenForensics, nonce });
+  return crypto.createHash("sha256").update(canonical).digest("hex");
 }
 
 /**
@@ -104,8 +128,10 @@ export function computeRoundCommitment(prevHash, payload) {
     sessionId: payload.sessionId,
     round: payload.round,
     poolAddress: payload.poolAddress,
+    preRoundCommitment: payload.preRoundCommitment,
     action: payload.action,
     stakePct: payload.stakePct,
+    serverElapsedMs: payload.serverElapsedMs,
     outcome: payload.outcome,
     deltaUsdc: payload.deltaUsdc,
     bankrollUsdc: payload.bankrollUsdc,

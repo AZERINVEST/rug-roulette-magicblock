@@ -1,6 +1,6 @@
 {
   "name": "rug-roulette-magicblock",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Rug Roulette — Real-Time Solana Market Survival Arena powered by MagicBlock Ephemeral Rollups & Live Solana DEX Telemetry (Solana Blitz v11)",
   "type": "module",
   "license": "MIT",
@@ -9,7 +9,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@magicblock-labs/ephemeral-rollups-sdk": "latest",
+    "@magicblock-labs/ephemeral-rollups-sdk": "0.20.1",
     "@solana/web3.js": "^1.98.0"
   }
 }

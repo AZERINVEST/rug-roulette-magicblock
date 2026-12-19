@@ -1,14 +1,16 @@
 import crypto from "node:crypto";
-import { computeRoundCommitment } from "./magicblock-client.mjs";
+import { computePreRoundCommitment, computeRoundCommitment } from "./magicblock-client.mjs";
 
 export const STARTING_BANKROLL_USDC = 10_000;
 export const TOTAL_ROUNDS = 5;
 export const REFERENCE_ORDER_USD = 2_500;
+export const ROUND_DEADLINE_MS = 16_500; // 15s UI timer + 1.5s network grace
+export const SPEED_BONUS_WINDOW_MS = 5_000;
 
 /**
  * Deterministic quantitative pool risk analyzer (adapted from SolRisk math).
  * Produces a 0-100 risk score, classification (`GEM` | `CAUTION` | `RUG_TRAP`),
- * and exact human-readable forensic signals revealed after the player makes their call.
+ * and exact human-readable forensic signals revealed after the player commits.
  */
 export function analyzePoolRisk(pool) {
   const reserveUsd = Math.max(0, Number(pool?.reserveUsd || 0));
@@ -20,7 +22,6 @@ export function analyzePoolRisk(pool) {
   const priceChange24hPct = Number(pool?.priceChange24hPct || 0);
   const poolAgeHours = Math.max(0.1, Number(pool?.poolAgeHours || 24));
 
-  // Constant-product AMM price impact for a $2,500 market order
   const halfReserve = reserveUsd / 2;
   const priceImpactPct =
     halfReserve > 0
@@ -34,7 +35,6 @@ export function analyzePoolRisk(pool) {
   let riskScore = 10;
   const signals = [];
 
-  // 1. Liquidity depth & AMM slippage trap
   if (reserveUsd < 20_000) {
     riskScore += 36;
     signals.push({
@@ -57,7 +57,6 @@ export function analyzePoolRisk(pool) {
     });
   }
 
-  // 2. Honeypot / one-sided order-flow skew
   if (totalTxns >= 20 && (buyRatioPct >= 88 || buyRatioPct <= 15)) {
     riskScore += 28;
     signals.push({
@@ -80,7 +79,6 @@ export function analyzePoolRisk(pool) {
     });
   }
 
-  // 3. Pool age & FDV/liquidity stretch
   if (poolAgeHours < 12) {
     riskScore += 18;
     signals.push({
@@ -106,7 +104,6 @@ export function analyzePoolRisk(pool) {
     });
   }
 
-  // 4. Parabolic pump or collapse shock
   if (Math.abs(priceChange24hPct) > 90) {
     riskScore += 16;
     signals.push({
@@ -144,14 +141,25 @@ export function analyzePoolRisk(pool) {
 }
 
 /**
- * Selects a balanced 5-round deck from live pools so every Blitz match contains
- * both genuine gems and real rug-risk pools (never 5 identical boring rounds).
+ * Selects a balanced 5-round deck from live pools and pre-commits hidden forensic fields
+ * (`txns24hBuys`, `txns24hSells`, `buyRatioPct`, `poolAgeHours`, `fdvUsd`, `fdvToLiquidity`)
+ * behind a verifiable SHA-256 commit-reveal hash so clients cannot compute the verdict beforehand.
  */
 export function buildArenaDeck(pools, count = TOTAL_ROUNDS) {
-  const analyzed = pools.map((pool) => ({
-    pool,
-    analysis: analyzePoolRisk(pool),
-  }));
+  const analyzed = pools.map((pool) => {
+    const analysis = analyzePoolRisk(pool);
+    const hiddenForensics = {
+      txns24hBuys: pool.txns24hBuys,
+      txns24hSells: pool.txns24hSells,
+      buyRatioPct: analysis.buyRatioPct,
+      poolAgeHours: pool.poolAgeHours,
+      fdvUsd: Math.round(pool.fdvUsd),
+      fdvToLiquidity: analysis.fdvToLiquidity,
+    };
+    const nonce = crypto.randomBytes(16).toString("hex");
+    const preRoundCommitment = computePreRoundCommitment(hiddenForensics, nonce);
+    return { pool, analysis, hiddenForensics, nonce, preRoundCommitment };
+  });
 
   const gems = analyzed.filter((x) => x.analysis.verdict === "GEM");
   const traps = analyzed.filter((x) => x.analysis.verdict === "RUG_TRAP");
@@ -171,7 +179,6 @@ export function buildArenaDeck(pools, count = TOTAL_ROUNDS) {
   const t = shuffle(traps);
   const c = shuffle(cautions);
 
-  // Interleave gems, traps, and cautions for exciting gameplay
   while (deck.length < count && (g.length || t.length || c.length)) {
     if (g.length && deck.length < count) deck.push(g.pop());
     if (t.length && deck.length < count) deck.push(t.pop());
@@ -182,11 +189,12 @@ export function buildArenaDeck(pools, count = TOTAL_ROUNDS) {
 }
 
 /**
- * Sanitizes a round card before sending to the client (hides the verdict & riskScore
- * until the player commits their MagicBlock ER call!).
+ * Public round card sent to the client BEFORE commitment.
+ * Intentionally omits hidden forensic inputs (order-flow skew, pool age, FDV/liquidity)
+ * and publishes `preRoundCommitment` (SHA-256) for post-action commit-reveal verification.
  */
 export function toPublicRoundCard(entry, roundIndex) {
-  const { pool, analysis } = entry;
+  const { pool, analysis, preRoundCommitment } = entry;
   return {
     round: roundIndex + 1,
     totalRounds: TOTAL_ROUNDS,
@@ -197,24 +205,24 @@ export function toPublicRoundCard(entry, roundIndex) {
     priceUsd: pool.priceUsd,
     reserveUsd: Math.round(pool.reserveUsd),
     volume24hUsd: Math.round(pool.volume24hUsd),
-    fdvUsd: Math.round(pool.fdvUsd),
     priceChange24hPct: Number(pool.priceChange24hPct.toFixed(1)),
-    txns24hBuys: pool.txns24hBuys,
-    txns24hSells: pool.txns24hSells,
-    buyRatioPct: analysis.buyRatioPct,
     priceImpactPct: analysis.priceImpactPct,
-    poolAgeHours: pool.poolAgeHours,
+    preRoundCommitment,
+    hiddenFieldsSealed: ["txns24hBuys", "txns24hSells", "buyRatioPct", "poolAgeHours", "fdvUsd", "fdvToLiquidity"],
   };
 }
 
-export function createArenaSession({ playerHandle = "GuestTrader", deck, dataSource }) {
+export function createArenaSession({ playerHandle = "GuestTrader", deck, dataSource, nowMs = Date.now() }) {
   const sessionId = `rr_${crypto.randomBytes(6).toString("hex")}`;
+  const sessionToken = crypto.randomBytes(16).toString("hex");
   return {
     sessionId,
+    sessionToken,
     playerHandle: String(playerHandle || "GuestTrader").slice(0, 28),
     dataSource,
-    createdAt: new Date().toISOString(),
-    delegatedToEr: true,
+    executionMode: "SIMULATED_ER_MIRROR",
+    createdAt: new Date(nowMs).toISOString(),
+    roundStartedAtMs: nowMs,
     settled: false,
     bankrollUsdc: STARTING_BANKROLL_USDC,
     startingBankrollUsdc: STARTING_BANKROLL_USDC,
@@ -230,28 +238,37 @@ export function createArenaSession({ playerHandle = "GuestTrader", deck, dataSou
 }
 
 /**
- * Evaluates a player's round call (`LONG_GEM` | `CALL_RUG` | `PASS` | `TIMEOUT`)
- * with streak multiplier and speed bonus, updating the cryptographic commitment chain.
+ * Evaluates a player's round call using the SERVER-AUTHORITATIVE clock (`nowMs - session.roundStartedAtMs`).
+ * Never trusts client-supplied `decisionMs`. Forces `TIMEOUT` if elapsed exceeds `ROUND_DEADLINE_MS`.
  */
-export function resolveRoundAction(session, { action, stakePct = 25, decisionMs = 6000 }) {
+export function resolveRoundAction(session, { action, stakePct = 25, nowMs = Date.now() }) {
   if (session.settled || session.currentRound >= session.deck.length) {
-    throw new Error("Arena session is already complete.");
+    const err = new Error("Arena session is already complete.");
+    err.code = "SESSION_SETTLED";
+    throw err;
   }
 
-  const normalizedAction = String(action || "PASS").toUpperCase();
+  let normalizedAction = String(action || "PASS").toUpperCase();
   if (!["LONG_GEM", "CALL_RUG", "PASS", "TIMEOUT"].includes(normalizedAction)) {
-    throw new Error("Invalid action. Use LONG_GEM, CALL_RUG, PASS, or TIMEOUT.");
+    const err = new Error("Invalid action. Use LONG_GEM, CALL_RUG, PASS, or TIMEOUT.");
+    err.code = "INVALID_ACTION";
+    throw err;
+  }
+
+  const serverElapsedMs = Math.max(0, Math.round(nowMs - session.roundStartedAtMs));
+  if (serverElapsedMs > ROUND_DEADLINE_MS) {
+    normalizedAction = "TIMEOUT";
   }
 
   const clampedStakePct = [10, 25, 50].includes(Number(stakePct)) ? Number(stakePct) : 25;
-  const clampedDecisionMs = Math.max(150, Math.min(30_000, Number(decisionMs) || 6000));
   const entry = session.deck[session.currentRound];
-  const { pool, analysis } = entry;
+  const { pool, analysis, hiddenForensics, nonce, preRoundCommitment } = entry;
 
   const stakeUsdc = Math.round((session.bankrollUsdc * clampedStakePct) / 100);
   const streakMultiplier =
     session.streak >= 3 ? 2.0 : session.streak === 2 ? 1.5 : session.streak === 1 ? 1.25 : 1.0;
-  const speedBonus = clampedDecisionMs <= 5_000 ? 1.15 : 1.0;
+  const speedBonus =
+    normalizedAction !== "TIMEOUT" && serverElapsedMs <= SPEED_BONUS_WINDOW_MS ? 1.15 : 1.0;
 
   let outcome = "WRONG";
   let deltaUsdc = 0;
@@ -311,8 +328,10 @@ export function resolveRoundAction(session, { action, stakePct = 25, decisionMs 
     sessionId: session.sessionId,
     round: roundNumber,
     poolAddress: pool.poolAddress,
+    preRoundCommitment,
     action: normalizedAction,
     stakePct: clampedStakePct,
+    serverElapsedMs,
     outcome,
     deltaUsdc,
     bankrollUsdc: session.bankrollUsdc,
@@ -320,9 +339,10 @@ export function resolveRoundAction(session, { action, stakePct = 25, decisionMs 
 
   session.lastCommitment = commitment;
   session.currentRound += 1;
+  session.roundStartedAtMs = nowMs;
   if (session.currentRound >= session.deck.length || session.bankrollUsdc === 0) {
     session.settled = true;
-    session.settledAt = new Date().toISOString();
+    session.settledAt = new Date(nowMs).toISOString();
   }
 
   const record = {
@@ -333,7 +353,7 @@ export function resolveRoundAction(session, { action, stakePct = 25, decisionMs 
     action: normalizedAction,
     stakePct: clampedStakePct,
     stakeUsdc,
-    decisionMs: clampedDecisionMs,
+    serverElapsedMs,
     streakMultiplier,
     speedBonus,
     outcome,
@@ -342,8 +362,13 @@ export function resolveRoundAction(session, { action, stakePct = 25, decisionMs 
     actualVerdict: analysis.verdict,
     riskScore: analysis.riskScore,
     signals: analysis.signals,
+    reveal: {
+      preRoundCommitment,
+      nonce,
+      hiddenForensics,
+    },
     commitment,
-    committedAt: new Date().toISOString(),
+    committedAt: new Date(nowMs).toISOString(),
   };
 
   session.history.push(record);
