@@ -12,19 +12,18 @@ pub const SESSION_SEED: &[u8] = b"arena_session";
 pub mod rug_roulette {
     use super::*;
 
-    /// Initializes a one-time 5-round Rug Roulette session PDA on Solana Base Layer
-    /// (uses `init`, never `init_if_needed`, so existing sessions cannot be overwritten).
+    /// Initializes a one-time 5-round Rug Roulette session PDA on Solana Base Layer.
+    /// Co-signed by `authority` (the arena oracle) and fixes `STARTING_BANKROLL_USDC = 10_000`
+    /// so a player cannot choose their own authority key or mint arbitrary bankroll.
     pub fn initialize_session(
         ctx: Context<InitializeSession>,
         session_id: u64,
-        starting_bankroll_usdc: u64,
-        arena_authority: Pubkey,
     ) -> Result<()> {
         let session = &mut ctx.accounts.session;
         session.player = ctx.accounts.player.key();
-        session.authority = arena_authority;
+        session.authority = ctx.accounts.authority.key();
         session.session_id = session_id;
-        session.bankroll_usdc = starting_bankroll_usdc;
+        session.bankroll_usdc = 10_000;
         session.round = 0;
         session.streak = 0;
         session.correct_calls = 0;
@@ -106,6 +105,7 @@ pub struct InitializeSession<'info> {
     pub session: Account<'info, ArenaSession>,
     #[account(mut)]
     pub player: Signer<'info>,
+    pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
 }
 

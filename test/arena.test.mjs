@@ -78,6 +78,10 @@ test("HTTP server enforces sessionToken auth, 409 on settled session, and live M
     assert.ok(started.sessionToken && started.sessionToken.length === 32);
     assert.equal(started.session.executionMode, "SIMULATED_ER_MIRROR");
 
+    // Unsettled /verify without token must return 403
+    const earlyVerRes = await fetch(`${base}/api/arena/${started.session.sessionId}/verify`);
+    assert.equal(earlyVerRes.status, 403);
+
     // Reject missing/invalid sessionToken with 401
     const unauthRes = await fetch(`${base}/api/arena/action`, {
       method: "POST",

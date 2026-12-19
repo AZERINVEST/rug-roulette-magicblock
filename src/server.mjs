@@ -34,9 +34,14 @@ const leaderboard = [];
 const ipBuckets = new Map();
 
 function getClientIp(req) {
+  // Prefer Cloudflare / Render trusted edge header; fall back to rightmost XFF hop
+  // (appended by the edge proxy, not client-spoofable leftmost hop) or socket address.
+  const cfIp = req.headers["cf-connecting-ip"];
+  if (typeof cfIp === "string" && cfIp.trim()) return cfIp.trim();
   const xff = req.headers["x-forwarded-for"];
   if (typeof xff === "string" && xff.trim()) {
-    return xff.split(",")[0].trim();
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
   }
   return req.socket?.remoteAddress || "unknown";
 }
@@ -306,7 +311,7 @@ export function createAppServer() {
         if (!session) {
           return sendJson(res, 404, { ok: false, error: "Session not found" });
         }
-        const providedToken = req.headers["x-session-token"] || url.searchParams.get("token");
+        const providedToken = req.headers["x-session-token"];
         if (!session.settled && !timingSafeEqualStr(providedToken, session.sessionToken)) {
           return sendJson(res, 403, {
             ok: false,
@@ -351,14 +356,14 @@ export function createAppServer() {
         if (!session) {
           return sendJson(res, 404, { ok: false, error: "Session not found" });
         }
-        const providedToken = req.headers["x-session-token"] || url.searchParams.get("token");
+        const providedToken = req.headers["x-session-token"];
         if (!timingSafeEqualStr(providedToken, session.sessionToken)) {
           return sendJson(res, 401, { ok: false, error: "Invalid or missing session token." });
         }
         return sendJson(res, 200, { ok: true, session: serializeSession(session) });
       }
 
-      if (req.method === "GET" && (pathname === "/" || pathname === "/proof" || pathname === "/index.html")) {
+      if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/" || pathname === "/proof" || pathname === "/index.html")) {
         const html = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
@@ -366,7 +371,7 @@ export function createAppServer() {
           "x-content-type-options": "nosniff",
           "x-frame-options": "DENY",
         });
-        return res.end(html);
+        return res.end(req.method === "HEAD" ? undefined : html);
       }
 
       return sendJson(res, 404, { ok: false, error: "Not found" });
