@@ -119,6 +119,13 @@ test("HTTP server enforces sessionToken auth, 409 on settled session, and live M
     });
     assert.equal(dupRes.status, 409);
 
+    // Verify independent commit-reveal + chain endpoint
+    const verRes = await fetch(`${base}/api/arena/${session.sessionId}/verify`);
+    assert.equal(verRes.status, 200);
+    const ver = await verRes.json();
+    assert.equal(ver.allRoundsVerified, true);
+    assert.equal(ver.checks.length, 5);
+
     // Live /api/proof verifies MagicBlock ER validator slot (not Method not found!)
     const proofRes = await fetch(`${base}/api/proof`);
     assert.equal(proofRes.status, 200);

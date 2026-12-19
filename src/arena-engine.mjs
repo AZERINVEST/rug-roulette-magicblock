@@ -269,6 +269,7 @@ export function resolveRoundAction(session, { action, stakePct = 25, nowMs = Dat
     session.streak >= 3 ? 2.0 : session.streak === 2 ? 1.5 : session.streak === 1 ? 1.25 : 1.0;
   const speedBonus =
     normalizedAction !== "TIMEOUT" && serverElapsedMs <= SPEED_BONUS_WINDOW_MS ? 1.15 : 1.0;
+  const combinedMultiplier = Math.min(1.75, Number((streakMultiplier * speedBonus).toFixed(3)));
 
   let outcome = "WRONG";
   let deltaUsdc = 0;
@@ -291,7 +292,7 @@ export function resolveRoundAction(session, { action, stakePct = 25, nowMs = Dat
   } else if (normalizedAction === "LONG_GEM") {
     if (analysis.verdict === "GEM") {
       outcome = "WIN";
-      deltaUsdc = Math.round(stakeUsdc * 0.65 * streakMultiplier * speedBonus);
+      deltaUsdc = Math.round(stakeUsdc * 0.65 * combinedMultiplier);
       session.streak += 1;
       session.correctCalls += 1;
     } else if (analysis.verdict === "CAUTION") {
@@ -306,7 +307,7 @@ export function resolveRoundAction(session, { action, stakePct = 25, nowMs = Dat
   } else if (normalizedAction === "CALL_RUG") {
     if (analysis.verdict === "RUG_TRAP") {
       outcome = "WIN";
-      deltaUsdc = Math.round(stakeUsdc * 0.75 * streakMultiplier * speedBonus);
+      deltaUsdc = Math.round(stakeUsdc * 0.75 * combinedMultiplier);
       session.streak += 1;
       session.correctCalls += 1;
     } else if (analysis.verdict === "CAUTION") {
@@ -332,6 +333,8 @@ export function resolveRoundAction(session, { action, stakePct = 25, nowMs = Dat
     action: normalizedAction,
     stakePct: clampedStakePct,
     serverElapsedMs,
+    actualVerdict: analysis.verdict,
+    riskScore: analysis.riskScore,
     outcome,
     deltaUsdc,
     bankrollUsdc: session.bankrollUsdc,

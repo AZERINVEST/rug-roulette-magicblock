@@ -132,6 +132,8 @@ export function computeRoundCommitment(prevHash, payload) {
     action: payload.action,
     stakePct: payload.stakePct,
     serverElapsedMs: payload.serverElapsedMs,
+    actualVerdict: payload.actualVerdict,
+    riskScore: payload.riskScore,
     outcome: payload.outcome,
     deltaUsdc: payload.deltaUsdc,
     bankrollUsdc: payload.bankrollUsdc,

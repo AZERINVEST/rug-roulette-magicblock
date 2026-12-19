@@ -533,9 +533,18 @@
         const data = await res.json();
         const er = data.ephemeralRollup || {};
         const ok = Boolean(er.liveRpcVerified);
-        $("header-telemetry").innerHTML = ok
-          ? `<span><span class="dot"></span>MagicBlock ER Live · slot ${er.slot} · ${er.rpcRttMs}ms</span>`
-          : `<span><span class="dot warn"></span>MagicBlock ER RPC offline</span>`;
+        const el = $("header-telemetry");
+        el.textContent = "";
+        const span = document.createElement("span");
+        const dot = document.createElement("span");
+        dot.className = ok ? "dot" : "dot warn";
+        span.appendChild(dot);
+        span.appendChild(
+          document.createTextNode(
+            ok ? `MagicBlock ER Live · slot ${er.slot} · ${er.rpcRttMs}ms` : "MagicBlock ER RPC offline"
+          )
+        );
+        el.appendChild(span);
         $("m-slot").textContent = ok ? String(er.slot) : "offline";
       } catch {
         $("header-telemetry").innerHTML = `<span><span class="dot warn"></span>Telemetry unavailable</span>`;

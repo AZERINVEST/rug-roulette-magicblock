@@ -8,7 +8,11 @@ import {
   MAGIC_PROGRAM_ID,
   MAGIC_CONTEXT_ID,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { getMagicBlockTelemetry } from "./magicblock-client.mjs";
+import {
+  computePreRoundCommitment,
+  computeRoundCommitment,
+  getMagicBlockTelemetry,
+} from "./magicblock-client.mjs";
 import { fetchLiveSolanaPools } from "./market-feed.mjs";
 import {
   buildArenaDeck,
@@ -296,6 +300,44 @@ export function createAppServer() {
         });
       }
 
+      if (req.method === "GET" && pathname.startsWith("/api/arena/") && pathname.endsWith("/verify")) {
+        const sid = pathname.slice("/api/arena/".length, -"/verify".length);
+        const session = sessions.get(sid);
+        if (!session) {
+          return sendJson(res, 404, { ok: false, error: "Session not found" });
+        }
+        let prev = "0".repeat(64);
+        const checks = session.history.map((h) => {
+          const preExpected = computePreRoundCommitment(h.reveal.hiddenForensics, h.reveal.nonce);
+          const preOk = preExpected === h.reveal.preRoundCommitment;
+          const chainExpected = computeRoundCommitment(prev, {
+            sessionId: session.sessionId,
+            round: h.round,
+            poolAddress: h.poolAddress,
+            preRoundCommitment: h.reveal.preRoundCommitment,
+            action: h.action,
+            stakePct: h.stakePct,
+            serverElapsedMs: h.serverElapsedMs,
+            actualVerdict: h.actualVerdict,
+            riskScore: h.riskScore,
+            outcome: h.outcome,
+            deltaUsdc: h.deltaUsdc,
+            bankrollUsdc: h.bankrollAfterUsdc,
+          });
+          const chainOk = chainExpected === h.commitment;
+          prev = h.commitment;
+          return { round: h.round, preRoundCommitVerified: preOk, chainHashVerified: chainOk, commitment: h.commitment };
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          sessionId: session.sessionId,
+          settled: session.settled,
+          allRoundsVerified: checks.every((c) => c.preRoundCommitVerified && c.chainHashVerified),
+          finalCommitment: session.lastCommitment,
+          checks,
+        });
+      }
+
       if (req.method === "GET" && pathname.startsWith("/api/arena/")) {
         const sid = pathname.slice("/api/arena/".length);
         const session = sessions.get(sid);
@@ -314,6 +356,8 @@ export function createAppServer() {
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
         });
         return res.end(html);
       }
@@ -329,7 +373,7 @@ export function createAppServer() {
             : msg.includes("Payload")
               ? 413
               : 500;
-      return sendJson(res, code, { ok: false, error: msg });
+      return sendJson(res, code, { ok: false, error: code === 500 ? "Internal server error" : msg });
     }
   });
 }

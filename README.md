@@ -10,9 +10,9 @@
 - **Live JSON API:** `/api/health`, `/api/telemetry`, `/api/proof`, `/api/leaderboard`
 
 ## MagicBlock Stack Integration
-1. **Official SDK (`@magicblock-labs/ephemeral-rollups-sdk`):** Connects live to `ConnectionMagicRouter` (`https://devnet-router.magicblock.app`) and exposes canonical `DELEGATION_PROGRAM_ID`, `MAGIC_PROGRAM_ID`, and `MAGIC_CONTEXT_ID` on `/api/proof`.
-2. **Anchor Ephemeral Rollup Program ([`programs/rug_roulette/src/lib.rs`](programs/rug_roulette/src/lib.rs)):** Complete `#[ephemeral]` + `#[delegate]` + `commit_and_undelegate_accounts` state machine for delegating an `ArenaSession` PDA to MagicBlock ER, executing gasless round ticks, and committing the final 32-byte `last_commitment` back to Solana Base Layer.
-3. **Live Solana Market Feed (`src/market-feed.mjs`):** Pulls real-time Solana trending & new DEX pools via GeckoTerminal v2 with spoofed-pool filtering and graceful fallback labeling.
+1. **Official SDK (`@magicblock-labs/ephemeral-rollups-sdk@0.20.1`):** Connects live via `ConnectionMagicRouter` (`https://devnet-router.magicblock.app`) → `getClosestValidator()` → live regional MagicBlock Ephemeral Rollup validator (`getSlot("confirmed")`), plus exposes canonical `DELEGATION_PROGRAM_ID`, `MAGIC_PROGRAM_ID`, and `MAGIC_CONTEXT_ID` on `/api/proof`.
+2. **Reference Anchor Ephemeral Rollup Program ([`programs/rug_roulette/src/lib.rs`](programs/rug_roulette/src/lib.rs)):** Reference (not yet deployed to Devnet) `#[ephemeral]` + `#[delegate]` + authority co-signed `submit_round_action` + `has_one = player` `commit_and_undelegate_accounts` state machine.
+3. **Verifiable Commit-Reveal & Server Clock (`src/arena-engine.mjs`, `GET /api/arena/:id/verify`):** Order-flow skew, pool age, and FDV/liquidity are sealed behind a pre-round SHA-256 commitment before the player acts, timed strictly by the server clock, and independently verifiable via `/api/arena/:id/verify`.
 
 ## Honest Disclosure (Live vs Simulated)
 - **Live & Verified:** MagicBlock Devnet Router (`devnet-router.magicblock.app`) and Solana Devnet Base Layer (`api.devnet.solana.com`) slot/latency probes + live Solana DEX pool market data.
