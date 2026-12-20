@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,6 +9,33 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --green: #059669;
+      --green-dim: rgba(5, 150, 105, 0.1);
+      --red: #dc2626;
+      --red-dim: rgba(220, 38, 38, 0.1);
+      --amber: #d97706;
+      --amber-dim: rgba(217, 119, 6, 0.12);
+      --cyan: #0284c7;
+      --cyan-dim: rgba(2, 132, 199, 0.1);
+      --header-bg: rgba(255, 255, 255, 0.92);
+      --code-bg: #f1f5f9;
+      --jk: #0369a1;
+      --js: #047857;
+      --jn: #b45309;
+      --jb: #7c3aed;
+      --btn-gem-txt: #065f46;
+      --btn-danger-txt: #991b1b;
+      --btn-pass-txt: #92400e;
+      --seg-active: #e2e8f0;
+    }
+    [data-theme="dark"] {
       --bg: #08090c;
       --surface: #0f1218;
       --surface-2: #151923;
@@ -24,6 +51,16 @@
       --amber-dim: rgba(245, 158, 11, 0.12);
       --cyan: #38bdf8;
       --cyan-dim: rgba(56, 189, 248, 0.12);
+      --header-bg: rgba(8, 9, 12, 0.9);
+      --code-bg: #06070a;
+      --jk: #7dd3fc;
+      --js: #86efac;
+      --jn: #fcd34d;
+      --jb: #c4b5fd;
+      --btn-gem-txt: #86efac;
+      --btn-danger-txt: #fca5a5;
+      --btn-pass-txt: #fcd34d;
+      --seg-active: #262d3d;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -39,7 +76,7 @@
 
     header {
       border-bottom: 1px solid var(--border);
-      background: rgba(8, 9, 12, 0.9);
+      background: var(--header-bg);
       backdrop-filter: blur(12px);
       position: sticky;
       top: 0;
@@ -151,10 +188,10 @@
       cursor: pointer;
     }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-primary { background: var(--green); color: #051109; border-color: var(--green); }
-    .btn-danger { background: var(--red-dim); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
-    .btn-gem { background: var(--green-dim); color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
-    .btn-pass { background: var(--amber-dim); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .btn-primary { background: var(--green); color: #ffffff; border-color: var(--green); }
+    .btn-danger { background: var(--red-dim); color: var(--btn-danger-txt); border-color: rgba(220, 38, 38, 0.35); }
+    .btn-gem { background: var(--green-dim); color: var(--btn-gem-txt); border-color: rgba(5, 150, 105, 0.35); }
+    .btn-pass { background: var(--amber-dim); color: var(--btn-pass-txt); border-color: rgba(217, 119, 6, 0.35); }
 
     .metrics-strip {
       display: grid;
@@ -262,7 +299,7 @@
       font-weight: 600;
       cursor: pointer;
     }
-    .seg-btn.active { background: #262d3d; color: var(--text); }
+    .seg-btn.active { background: var(--seg-active); color: var(--text); }
 
     .action-row { display: grid; grid-template-columns: 1fr 1fr 0.7fr; gap: 10px; }
     .action-row .btn { padding: 14px 12px; font-size: 14px; }
@@ -292,7 +329,7 @@
     .hash-line { font-size: 11px; color: var(--muted); word-break: break-all; }
 
     pre.json-box {
-      background: #06070a;
+      background: var(--code-bg);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 16px;
@@ -300,10 +337,10 @@
       font-size: 12px;
       line-height: 1.55;
     }
-    .jk { color: #7dd3fc; }
-    .js { color: #86efac; }
-    .jn { color: #fcd34d; }
-    .jb { color: #c4b5fd; }
+    .jk { color: var(--jk); }
+    .js { color: var(--js); }
+    .jn { color: var(--jn); }
+    .jb { color: var(--jb); }
 
     .hidden { display: none !important; }
     .pos { color: var(--green); }
@@ -323,9 +360,10 @@
         <button class="nav-tab active" data-view="arena" id="tab-arena">ER Mirror Arena (#DEMO)</button>
         <button class="nav-tab" data-view="proof" id="tab-proof">MagicBlock /proof</button>
       </div>
-      <div class="telemetry-bar mono" id="header-telemetry">
+      <div class="telemetry-bar mono" id="header-telemetry" style="display:flex;align-items:center;gap:10px;">
         <span><span class="dot warn"></span>Probing MagicBlock ER...</span>
       </div>
+      <button class="btn" id="btn-theme" style="padding:6px 10px;font-size:12px;" onclick="const d=document.documentElement;const n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;this.textContent=n==='dark'?'Light mode':'Dark mode';">Dark mode</button>
     </div>
   </header>
 
